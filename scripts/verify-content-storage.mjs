@@ -135,6 +135,13 @@ await storage.addContent({ ...metadata, title: "Edited once more" }, params, use
 check("a content save keeps the private flag", await storage.isPrivate(STUDIO_ID));
 await storage.setPrivate(STUDIO_ID, false);
 check("the flag clears", (await storage.isPrivate(STUDIO_ID)) === false);
+const before = await storage.getVisibilityVersion();
+await storage.setPrivate(STUDIO_ID, true);
+check("a push raises the visibility version", (await storage.getVisibilityVersion()) > before);
+await storage.replacePrivateSet([], before);
+check("a reconcile leaves content pushed after its version", await storage.isPrivate(STUDIO_ID));
+await storage.replacePrivateSet([], await storage.getVisibilityVersion());
+check("a reconcile at the current version clears it", (await storage.isPrivate(STUDIO_ID)) === false);
 let orphanPrivate = false;
 try {
   await storage.setPrivate("999998", true);

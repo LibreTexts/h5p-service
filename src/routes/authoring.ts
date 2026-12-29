@@ -98,8 +98,10 @@ function requireCapability(action: CapabilityAction, matchParam?: string) {
  *   id. Server to server.
  * - `PUT /service/content/{id}/visibility`: marks content private or public,
  *   under a `visibility` token for that id. Server to server, from Conductor.
- * - `PUT /service/private-content`: replaces the full set of private content,
- *   under a `visibility` token with no id. Conductor's reconcile job.
+ * - `GET /service/private-content`: the visibility version, under a
+ *   `visibility` token with no id. Conductor's reconcile job reads it first.
+ * - `PUT /service/private-content`: replaces the full set of private content
+ *   as of that version, under a `visibility` token with no id.
  *
  * The editor's own AJAX routes come from Lumi's router, switched on by the
  * same setting in index.ts. Every write is checked again by
@@ -348,6 +350,19 @@ export default function authoringRouter(stack: H5PStack): Router {
     }
   );
 
+  router.get("/service/private-content", requireCapability("visibility"), async (req: Request, res: Response) => {
+    if ((userOf(req) as CapabilityUser).capability?.contentId !== undefined) {
+      res.status(403).json({ error: "insufficient_scope" });
+      return;
+    }
+    try {
+      res.status(200).json({ version: await stack.contentStorage.getVisibilityVersion() });
+    } catch (err) {
+      log.error({ err }, "Reading the visibility version failed");
+      res.status(500).json({ error: "visibility_failed" });
+    }
+  });
+
   router.put(
     "/service/private-content",
     requireCapability("visibility"),
@@ -357,6 +372,11 @@ export default function authoringRouter(stack: H5PStack): Router {
       // A token for one content id must not be able to clear every other.
       if (user.capability?.contentId !== undefined) {
         res.status(403).json({ error: "insufficient_scope" });
+        return;
+      }
+      const version = req.body?.version;
+      if (!Number.isSafeInteger(version) || version < 0) {
+        res.status(400).json({ error: "version must be the integer from GET /service/private-content" });
         return;
       }
       const ids = req.body?.contentIds;
@@ -369,10 +389,11 @@ export default function authoringRouter(stack: H5PStack): Router {
         return;
       }
       try {
-        const result = await stack.contentStorage.replacePrivateSet(ids.map(String));
+        const result = await stack.contentStorage.replacePrivateSet(ids.map(String), version);
         log.info(
           {
             requested: ids.length,
+            version,
             marked: result.marked,
             cleared: result.cleared,
             unknown: result.unknown.length,

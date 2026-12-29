@@ -319,17 +319,28 @@ check("a later save without display options keeps them", r.status === 200 && r.b
 check("a later save keeps the content public", !(await stack.contentStorage.isPrivate(contentId)));
 
 // ---------------------------------------------------------- reconcile
-r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: [contentId] }, headers: await service(["visibility"], contentId) });
+r = await call("GET", "/h5p/service/private-content", { headers: await service(["visibility"], contentId) });
+check("a version read with a token for one id is a 403", r.status === 403);
+r = await call("GET", "/h5p/service/private-content", { headers: await service(["visibility"]) });
+check("the visibility version is readable", r.status === 200 && Number.isSafeInteger(r.body.version), JSON.stringify(r.body));
+let version = r.body.version;
+r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: [contentId], version }, headers: await service(["visibility"], contentId) });
 check("a reconcile with a token for one id is a 403", r.status === 403);
-r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: ["12 "] }, headers: await service(["visibility"]) });
+r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: ["12 "], version }, headers: await service(["visibility"]) });
 check("a reconcile with a malformed id is a 400", r.status === 400);
-r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: [Number(contentId), 99999] }, headers: await service(["visibility"]) });
+r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: [] }, headers: await service(["visibility"]) });
+check("a reconcile without a version is a 400", r.status === 400);
+await stack.contentStorage.setPrivate(contentId, false); // a push landing mid-reconcile
+r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: [Number(contentId), 99999], version }, headers: await service(["visibility"]) });
+check("a reconcile skips content pushed after its version", r.status === 200 && r.body.marked === 0 && !(await stack.contentStorage.isPrivate(contentId)), JSON.stringify(r.body));
+version = (await call("GET", "/h5p/service/private-content", { headers: await service(["visibility"]) })).body.version;
+r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: [Number(contentId), 99999], version }, headers: await service(["visibility"]) });
 check(
   "a reconcile marks listed content and reports unknown ids",
   r.status === 200 && r.body.marked === 1 && JSON.stringify(r.body.unknown) === '["99999"]' && (await stack.contentStorage.isPrivate(contentId)),
   JSON.stringify(r.body)
 );
-r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: [] }, headers: await service(["visibility"]) });
+r = await call("PUT", "/h5p/service/private-content", { json: { contentIds: [], version }, headers: await service(["visibility"]) });
 check("a reconcile clears content no longer listed", r.status === 200 && r.body.cleared === 1 && !(await stack.contentStorage.isPrivate(contentId)), JSON.stringify(r.body));
 r = await call("GET", `/h5p/${contentId}/edit`);
 check("the editor page for saved content is served", r.status === 200);
