@@ -63,6 +63,11 @@ export type ContentDocument = {
    * public, which is every migrated activity. See `auth/privateContent.ts`.
    */
   private?: boolean;
+  /**
+   * The visibility version when the flag was last pushed or the content was
+   * cloned. A reconcile skips content stamped after the version it read.
+   */
+  visibilityVersion?: number;
 };
 
 /** What the embed route reads before rendering, in one query. */
@@ -121,8 +126,12 @@ export default class IntegerIdContentStorage implements IContentStorage {
    * the highest id imported from Studio.
    */
   private async nextContentId(): Promise<string> {
+    return String(await this.nextSeq("contentId"));
+  }
+
+  private async nextSeq(counter: string): Promise<number> {
     const result = await this.counters.findOneAndUpdate(
-      { _id: "contentId" },
+      { _id: counter },
       { $inc: { seq: 1 } },
       { upsert: true, returnDocument: "after" }
     );
@@ -130,7 +139,7 @@ export default class IntegerIdContentStorage implements IContentStorage {
     if (typeof seq !== "number") {
       throw new H5pError("mongo-s3-content-storage:mongo-add-update-error", {}, 500);
     }
-    return String(seq);
+    return seq;
   }
 
   async addContent(
@@ -429,6 +438,7 @@ export default class IntegerIdContentStorage implements IContentStorage {
         creator: user.id,
         ...(typeof source.disabledFeatures === "number" ? { disabledFeatures: source.disabledFeatures } : {}),
         private: true,
+        visibilityVersion: await this.nextSeq("visibility"),
       } as any);
     } catch (error: any) {
       if (error?.code === 11000) {
@@ -502,9 +512,12 @@ export default class IntegerIdContentStorage implements IContentStorage {
    * the same reason as `setDisabledFeatures`.
    */
   async setPrivate(contentId: ContentId, value: boolean): Promise<void> {
+    const visibilityVersion = await this.nextSeq("visibility");
     const result = await this.mongodb.updateOne(
       { _id: String(contentId) },
-      value ? { $set: { private: true } } : { $unset: { private: "" } }
+      value
+        ? { $set: { private: true, visibilityVersion } }
+        : { $set: { visibilityVersion }, $unset: { private: "" } }
     );
     if (result.matchedCount !== 1) {
       throw new H5pError("mongo-s3-content-storage:content-not-found", {}, 404);
@@ -512,23 +525,38 @@ export default class IntegerIdContentStorage implements IContentStorage {
   }
 
   /**
+   * The current visibility version. Conductor reads it before listing its
+   * private activities and hands it back to `replacePrivateSet`.
+   */
+  async getVisibilityVersion(): Promise<number> {
+    const doc = await this.counters.findOne({ _id: "visibility" });
+    return doc?.seq ?? 0;
+  }
+
+  /**
    * Makes `contentIds` the complete set of private content: marks each of
    * them and clears every other. Conductor's reconcile job sends its full
    * list, so a missed push is repaired on the next run.
+   *
+   * Content pushed or cloned after `version` is left alone: Conductor's list
+   * was read before that change, so it cannot reflect it.
    *
    * @returns how many documents changed each way, and the ids that have no
    * content (an activity whose first save never happened, or a stale id).
    */
   async replacePrivateSet(
-    contentIds: string[]
+    contentIds: string[],
+    version: number
   ): Promise<{ marked: number; cleared: number; unknown: string[] }> {
     const ids = [...new Set(contentIds)];
+    // Matches an absent stamp too, which is every migrated activity.
+    const notNewer = { visibilityVersion: { $not: { $gt: version } } };
     const marked = await this.mongodb.updateMany(
-      { _id: { $in: ids }, private: { $ne: true } },
+      { _id: { $in: ids }, private: { $ne: true }, ...notNewer },
       { $set: { private: true } }
     );
     const cleared = await this.mongodb.updateMany(
-      { _id: { $nin: ids }, private: true },
+      { _id: { $nin: ids }, private: true, ...notNewer },
       { $unset: { private: "" } }
     );
     const found = new Set(

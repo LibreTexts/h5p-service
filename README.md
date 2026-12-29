@@ -225,7 +225,8 @@ on, the service adds:
 | `POST /h5p/service/allocate` | `allocate` token | Takes the next content id for a new activity. Server to server. |
 | `DELETE /h5p/service/content/{id}` | `delete` token for `{id}` | Deletes content and its files. Server to server. |
 | `PUT /h5p/service/content/{id}/visibility` | `visibility` token for `{id}` | Body `{"private": true\|false}`. Marks content private or public. Server to server. |
-| `PUT /h5p/service/private-content` | `visibility` token with no `cid` | Body `{"contentIds": [...]}`. Makes that list the complete private set, and returns `{marked, cleared, unknown}`. Conductor's reconcile job. |
+| `GET /h5p/service/private-content` | `visibility` token with no `cid` | Returns `{version}`, the visibility version. Conductor's reconcile job reads it before listing its private activities. |
+| `PUT /h5p/service/private-content` | `visibility` token with no `cid` | Body `{"contentIds": [...], "version": n}`. Makes that list the complete private set, skipping content pushed or cloned after `version`, and returns `{marked, cleared, unknown}`. Conductor's reconcile job. |
 | `/h5p/ajax`, `/h5p/editor/*`, `/h5p/temp-files/*` | a token for `/h5p/ajax` | H5P's own editor routes, from Lumi. |
 
 Tokens are Ed25519 JWTs signed by Conductor. This service verifies them and never issues them. The design is in `H5P_AUTHORING_DESIGN.md` in the migration workspace.
