@@ -1,3 +1,10 @@
+# [0.8.0](https://github.com/LibreTexts/h5p-service/compare/v0.7.0...v0.8.0) (2026-12-29)
+
+
+### Features
+
+* **visibility:** version the private set so reconcile skips mid-run pushes ([9bcde33](https://github.com/LibreTexts/h5p-service/commit/9bcde336f0f3cf7ff762cab5bf869f56afab69b6))
+
 # [0.7.0](https://github.com/LibreTexts/h5p-service/compare/v0.6.1...v0.7.0) (2026-11-18)
 
 
